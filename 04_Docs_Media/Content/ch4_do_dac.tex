@@ -10,11 +10,11 @@ Các kịch bản thực nghiệm bao gồm:
 \begin{enumerate}
     \item \textbf{Kịch bản 1 -- Giám sát ổn định liên tục:} Cho hệ thống vận hành liên tục trong 60 phút ở trạng thái bình thường. Đánh giá độ ổn định của luồng telemetry, tỷ lệ thất thoát gói tin trên cổng Serial và mức độ chiếm dụng tài nguyên CPU của ESP32-S3 và Gateway.
     \item \textbf{Kịch bản 2 -- Kích hoạt báo động cháy thực tế:} 
-    Sử dụng ngọn lửa bật lửa ở khoảng cách $20\,\text{cm}$ và khói từ giấy cháy ở khoảng cách $10\,\text{cm}$ tiếp cận cụm cảm biến. Quan sát sự biến thiên của tín hiệu cảm biến, kết quả suy luận tức thời của thuật toán TinyML, phản ứng của bộ lọc Debounce và thời điểm kích hoạt còi/bơm.
+    Sử dụng ngọn lửa bật lửa ở khoảng cách $20\,\text{cm}$ và khói từ giấy cháy ở khoảng cách $10\,\text{cm}$ tiếp cận cụm cảm biến. Quan sát sự biến thiên của tín hiệu cảm biến, kết quả suy luận tức thời của thuật toán TinyML, phản ứng của bộ lọc Debounce và thời điểm kích hoạt còi/LED.
     \item \textbf{Kịch bản 3 -- Kiểm thử đứt gãy mạng và Đệm ngoại tuyến SQLite WAL:}
     Trong khi hệ thống đang gửi dữ liệu đều đặn, tiến hành ngắt kết nối máy chủ ThingsBoard bằng lệnh \texttt{docker pause thingsboard-local} trong thời gian 30 giây. Sau đó, khôi phục container bằng \texttt{docker unpause thingsboard-local}. Kiểm tra sự gia tăng số lượng bản ghi đệm trên giao diện Local SCADA 5050 và tính toàn vẹn của dữ liệu sau khi đồng bộ bù lên Cloud.
     \item \textbf{Kịch bản 4 -- Kiểm thử điều khiển Downlink RPC hai chiều:}
-    Gửi liên tục 30 lệnh đóng/ngắt còi và bơm từ nút bấm trên Dashboard ThingsBoard Cloud và đo thời gian phản hồi từ lúc gửi lệnh đến khi relay phần cứng chuyển trạng thái.
+    Gửi liên tục 30 lệnh đóng/ngắt còi và đèn LED từ nút bấm trên Dashboard ThingsBoard Cloud và đo thời gian phản hồi từ lúc gửi lệnh đến khi cơ cấu phần cứng chuyển trạng thái.
     \item \textbf{Kịch bản 5 -- Kiểm thử truyền thông không dây Bluetooth Low Energy (T03):}
     Ngắt kết nối cáp Serial vật lý, khởi động Gateway với tham số \texttt{--ble} để kết nối không dây tới ESP32-S3 qua GATT Characteristic, đo đạc độ trễ và tỷ lệ mất gói ở khoảng cách $2\,\text{m} - 10\,\text{m}$.
     \item \textbf{Kịch bản 6 -- Kiểm thử cập nhật Firmware từ xa qua OTA (T14):}

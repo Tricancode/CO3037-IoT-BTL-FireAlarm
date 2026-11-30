@@ -16,8 +16,8 @@ Hệ thống phát hiện cháy sớm và điều khiển cơ cấu ngăn cháy 
 ```mermaid
 flowchart LR
     subgraph EndNode["1. End-Node (ESP32-S3 YoloUNO)"]
-        S["Cảm biến đa thông số<br/>MQ-2 (Khói) | Flame (Lửa) | DHT11/20 (Nhiệt/Ẩm)"] --> TML["TinyML Inference<br/>(tinyml_fire_model.h, ~1.85 ms)"]
-        TML --> ACT["Cơ cấu chấp hành & Cảnh báo biên<br/>Còi Buzzer | Relay Bơm | Servo Cửa | LED"]
+        S["Cảm biến đa thông số<br/>MQ-2 (Khói) | Flame (Lửa) | DHT11 (Nhiệt/Ẩm)"] --> TML["TinyML Inference<br/>(tinyml_fire_model.h, ~1.85 ms)"]
+        TML --> ACT["Cơ cấu chấp hành & Cảnh báo biên<br/>Còi Buzzer | Đèn LED Strobe | Servo Cửa"]
     end
 
     subgraph Gateway["2. Local IoT Gateway (Python PC)"]
@@ -29,7 +29,7 @@ flowchart LR
 
     subgraph Cloud["3. ThingsBoard Docker CE / CoreIOT"]
         MQTT["ThingsBoard Gateway MQTT API<br/>v1/gateway/connect, telemetry, rpc"] --> RC["Fire Alarm Rule Chain<br/>(Lọc ngưỡng, tạo Alarm, RPC còi)"]
-        RC --> DB["Industrial Dashboard<br/>(10 Widgets: Telemetry, RPC, Widget 10 T13)"]
+        RC --> DB["Industrial Dashboard<br/>(9 Widgets công nghiệp: Gauges, AI Status, Time-series, RPC)"]
     end
 
     EndNode <-->|"UART 115200 / JSON Telemetry & Cmd"| Gateway
@@ -50,7 +50,7 @@ CO3054-IoT-BTL-FireAlarm/
 ├── 02_Local_Gateway/          # Mã nguồn IoT Gateway chạy trên PC
 │   ├── hardware_gateway/      # LocalGateway.py (Đồng bộ ThingsBoard Gateway API & SQLite WAL)
 │   ├── ui/                    # Máy chủ Flask SCADA Web :5050, isolation_detector.py
-│   ├── dashboard/             # Script tự động tạo 10 Widgets, upload OTA & docker-compose.yml
+│   ├── dashboard/             # Script tự động tạo 9 Widgets, upload OTA & docker-compose.yml
 │   └── gateway_hardware_buffer.db # CSDL đệm ngoại tuyến SQLite WAL (Store-and-Forward)
 ├── 03_CoreIOT_Config/         # Cấu hình ThingsBoard Cloud CE
 │   ├── rule_chains/           # JSON RuleChain tự động hóa cảnh báo khẩn cấp
@@ -75,12 +75,11 @@ CO3054-IoT-BTL-FireAlarm/
 * **Cụm cảm biến:**
   * 01 Cảm biến khói/khí gas **MQ-2** (ngõ ra Analog ADC).
   * 01 Cảm biến phát hiện ngọn lửa **Flame Sensor** hồng ngoại (ngõ ra Digital).
-  * 01 Cảm biến nhiệt độ & độ ẩm **DHT11** hoặc **DHT20**.
+  * 01 Cảm biến nhiệt độ & độ ẩm **DHT11**.
 * **Cơ cấu chấp hành & Cảnh báo:**
   * 01 Còi báo động **Buzzer 5V** (cảnh báo âm thanh tại chỗ).
-  * 01 **Relay 5V / Máy bơm mini** dập lửa tự động.
-  * 01 Động cơ **Servo SG90** (mở cửa thoát hiểm $90^\circ$).
-  * 01 **LED đỏ** cảnh báo thị giác tại hiện trường.
+  * 01 Động cơ **Servo SG90** (mở/đóng cửa thoát hiểm $0^\circ - 180^\circ$).
+  * 01 **Đèn LED đỏ / Strobe Beacon** cảnh báo thị giác tại hiện trường (GPIO 17).
 * **Máy trạm Gateway:** PC/Laptop chạy Windows 10/11 hoặc Linux kết nối cổng USB với YoloUNO.
 
 ### 3.2. Sơ đồ kết nối chân ngoại vi (Pinout)
@@ -91,7 +90,7 @@ CO3054-IoT-BTL-FireAlarm/
 | **Cảm biến nhiệt/ẩm DHT11** | `D7` | `GPIO 10` | Digital 1-Wire protocol |
 | **Còi báo động (Buzzer)** | `D3` | `GPIO 6` | Digital Output (Kích còi báo động) |
 | **Động cơ Servo (Cửa)** | `D2` | `GPIO 5` | PWM Output ($0^\circ$ mở, $180^\circ$ đóng) |
-| **Relay / Máy bơm** | `D8` | `GPIO 17` | Digital Output (Kích bơm dập lửa) |
+| **Đèn LED cảnh báo** | `D8` | `GPIO 17` | Digital Output (Chớp cảnh báo / Heartbeat) |
 
 ### 3.3. Phần mềm & Thư viện
 * **Python:** Phiên bản `3.10` trở lên.
@@ -159,10 +158,10 @@ docker compose -f 02_Local_Gateway/dashboard/docker-compose.yml up -d
 *Chờ khoảng 30–45 giây để máy chủ ThingsBoard hoàn tất khởi động PostgreSQL.*  
 *Kiểm tra trang web: `http://localhost:9090` (Tài khoản: `tenant@thingsboard.org` / Mật khẩu: `tenant`).*
 
-### Bước 2: Tự động khởi tạo Dashboard 10 Widgets & RuleChain
+### Bước 2: Tự động khởi tạo Dashboard 9 Widgets & RuleChain
 Chạy các script tự động hóa để đẩy cấu hình lên ThingsBoard qua REST API mà không cần tạo thủ công:
 ```powershell
-# 1. Cấu hình Dashboard 10 Widgets chuyên dụng (gồm Widget 10 T13 Notification)
+# 1. Cấu hình Dashboard 9 Widgets chuyên dụng
 python 02_Local_Gateway/dashboard/setup_thingsboard_dashboard.py
 
 # 2. Cấu hình và kích hoạt RuleChain tự động xử lý cảnh báo
@@ -199,7 +198,7 @@ python 02_Local_Gateway/hardware_gateway/LocalGateway.py --broker localhost --ga
 * **Hiện tượng nghiệm thu:**
   1. ESP32-S3 phát hiện cháy -> TinyML suy luận `fire_pred = 1` -> Còi báo tại chỗ hú và cửa Servo tự động mở.
   2. Gói tin telemetry gửi lên ThingsBoard kích hoạt RuleChain `Fire_Alarm_Rule_Chain`.
-  3. Trên Dashboard `http://localhost:9090`, **Widget 10 (Emergency Notification Feed)** lập tức chuyển sang màu đỏ và hiển thị nội dung:  
+  3. Trên Dashboard `http://localhost:9090`, **Widget Value Card (Emergency Notification Feed)** lập tức chuyển sang màu đỏ và hiển thị nội dung:  
      `[CRITICAL ALARM] CANH BAO CHAY: Phat hien khoi va lua tai Phong Lab YoloUNO!`
 
 ### 6.2. Kiểm thử Tiêu chí T15: Đệm ngoại tuyến SQLite WAL khi rớt mạng
@@ -223,7 +222,7 @@ python 02_Local_Gateway/hardware_gateway/LocalGateway.py --broker localhost --ga
    * Mở tab ThingsBoard: Biểu đồ lịch sử vẽ nối tiếp liên tục, bảo toàn **100% dữ liệu không bị đứt đoạn**.
 
 ### 6.3. Kiểm thử Điều khiển Downlink RPC hai chiều
-* Trên Dashboard `:9090` hoặc Local SCADA `:5050`, bấm công tắc điều khiển còi báo hoặc máy bơm.
+* Trên Dashboard `:9090` hoặc Local SCADA `:5050`, bấm công tắc điều khiển còi báo hoặc đèn LED cảnh báo.
 * ThingsBoard định tuyến lệnh RPC xuống topic `v1/gateway/rpc`. Gateway tiếp nhận, gửi lệnh xuống UART và phần cứng chuyển trạng thái ngay tức thì (`<120 ms`).
 
 ### 6.4. Bộ kiểm thử tự động toàn diện (Automated Test Suite trong thư mục 06_Test/)
@@ -263,9 +262,9 @@ python -m unittest 06_Test/test_rulechain_alert.py
 | **Công nghệ** | **T08** | Local Gateway PC điều phối dữ liệu 2 chiều UART ↔ MQTT & RPC | `hardware_gateway/LocalGateway.py`, `T08.png` | **1.0** |
 | **Công nghệ** | **T09** | AI Isolation Forest chạy trên Gateway phát hiện dị thường đa biến | `ui/isolation_detector.py`, `T09_1.png`, `T09_2.png` | **1.0** |
 | **Công nghệ** | **T10** | Giao diện SCADA Web cục bộ độc lập (`http://localhost:5050`) | `ui/gateway_infrastructure.py`, `T10.png` | **1.0** |
-| **Công nghệ** | **T11** | Dashboard ThingsBoard 10 Widgets bố trí chuẩn mực 24 cột | `dashboard/setup_thingsboard_dashboard.py`, `T11.png` | **1.0** |
+| **Công nghệ** | **T11** | Dashboard ThingsBoard 9 Widgets bố trí chuẩn mực 24 cột | `dashboard/setup_thingsboard_dashboard.py`, `T11.png` | **1.0** |
 | **Công nghệ** | **T12** | RuleChain tự động phân loại nguy cơ cháy, kích hoạt RPC còi | `rule_chains/fire_alarm_rule_chain.json`, `T12.png` | **1.0** |
-| **Công nghệ** | **T13** | Bắn cảnh báo thời gian thực lên Widget 10 Notification trên Web | `dashboard/thingsboard_dashboard.json`, `T13.png` | **0.5** |
+| **Công nghệ** | **T13** | Bắn cảnh báo thời gian thực lên Widget Notification trên Web | `dashboard/thingsboard_dashboard.json`, `T13.png` | **0.5** |
 | **Công nghệ** | **T14** | Cập nhật firmware qua OTA không dây qua Wi-Fi / ThingsBoard OTA | `firmware_v1.0.1.bin` $\to$ `v1.0.2.bin`, `upload_ota_firmware.py` | **2.0** |
 | **Công nghệ** | **T15** | Đồng bộ ThingsBoard Gateway (`Is gateway: TRUE`) + Đệm SQLite WAL | `gateway_hardware_buffer.db`, `T15.1.png`, `T15.2.png` | **2.0** |
 | **Nâng cao** | **N06** | SCADA Web UI tự phát triển, realtime SSE/WebSocket & Event Log | `ui/templates/index.html`, `N06.png` | **+1.0** |

@@ -219,7 +219,7 @@ def dispatch_simulated_email_broadcast(smoke: float = 2150.0, temp: float = 38.5
         f"Target Customer Emails: {', '.join(recipients)}\n"
         "Sensory Telemetry:\n"
         f"  - Smoke Sensor (MQ-2)   : {smoke:.0f} ADC\n"
-        f"  - Temperature (DHT20)   : {temp:.1f} C\n"
+        f"  - Temperature (DHT11)   : {temp:.1f} C\n"
         f"  - Flame Optical Sensor  : {'FLAME DETECTED' if flame == 1 else 'None'}\n"
         f"  - Edge AI / TinyML Risk : {risk:.1f}%\n"
         "Integrated 4-Tier Automated Actions:\n"

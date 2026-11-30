@@ -28,18 +28,19 @@ Hệ thống phần cứng tập trung tại End-Node YoloUNO (trang bị vi đi
 
 Sơ đồ kết nối chân GPIO chi tiết được thiết kế tối ưu tránh xung đột với các chân nạp nạp và giao tiếp USB/UART:
 \begin{itemize}
-    \item \textbf{Cảm biến lửa (Flame Sensor):} Tín hiệu Digital Input kết nối chân GPIO 4 (active LOW khi phát hiện bức xạ hồng ngoại bước sóng $760\,\text{nm} - 1100\,\text{nm}$).
-    \item \textbf{Cảm biến khói và khí gas MQ-2:} Tín hiệu Analog Input kết nối chân GPIO 1 (kênh ADC1\_CH0, độ phân giải 12-bit từ 0 đến 4095).
-    \item \textbf{Cảm biến nhiệt độ và độ ẩm DHT20:} Giao tiếp I2C bus chuẩn kết nối chân GPIO 11 (SDA) và GPIO 12 (SCL).
-    \item \textbf{Còi báo động (Buzzer):} Điều khiển qua chân GPIO 5 với cơ chế phát xung tần số ngắt quãng khi có báo động khẩn cấp.
-    \item \textbf{Máy bơm dập lửa (Relay/Pump):} Điều khiển kích đóng ngắt qua chân GPIO 6 (nguồn cách ly quang optocoupler bảo vệ MCU).
+    \item \textbf{Cảm biến khói và khí gas MQ-2:} Tín hiệu Analog Input kết nối chân A0 (GPIO 1, kênh ADC1\_CH0, dải đo $0 - 4095$).
+    \item \textbf{Cảm biến lửa (Flame Sensor):} Tín hiệu Digital Input kết nối chân D6 (GPIO 9, chế độ INPUT\_PULLUP, active LOW khi phát hiện bức xạ hồng ngoại bước sóng $760\,\text{nm} - 1100\,\text{nm}$).
+    \item \textbf{Cảm biến nhiệt độ và độ ẩm DHT11:} Giao tiếp Digital 1-Wire kết nối chân D7 (GPIO 10).
+    \item \textbf{Cơ cấu chấp hành cửa thoát hiểm (Servo SG90):} Tín hiệu điều khiển PWM kết nối chân D2 (GPIO 5), góc mở $0^\circ$ (bình thường) và $180^\circ$ (thoát hiểm).
+    \item \textbf{Còi báo động (Active Buzzer 5V):} Điều khiển kích phát âm tần qua chân D3 (GPIO 6, tần số 500\,Hz).
+    \item \textbf{Đèn LED cảnh báo:} Điều khiển kích sáng qua chân D8 (GPIO 17, hiển thị trạng thái và nhịp tim hệ thống).
 \end{itemize}
 
 % =========================================================================
 \subsection{Firmware trên thiết bị YoloUNO ESP32-S3}
 Firmware được xây dựng trên nền tảng PlatformIO và framework Arduino/ESP-IDF với hệ điều hành thời gian thực FreeRTOS. Nhằm tránh hiện tượng nghẽn đơn luồng, firmware phân bổ thành 3 luồng tác vụ độc lập:
 \begin{enumerate}
-    \item \textbf{TaskSensors (Core 0, Chu kỳ 500\,ms):} Thực hiện đọc ADC cảm biến khói, polling cảm biến lửa, và đọc I2C từ DHT20. Tích hợp thuật toán lọc nhiễu trung bình trượt (Moving Average Filter) qua 5 mẫu liên tiếp.
+    \item \textbf{Khối thu thập cảm biến:} Thực hiện đọc ADC cảm biến khói MQ-2 (chu kỳ 100\,ms), polling cảm biến lửa, và đọc cảm biến nhiệt ẩm DHT11 (chu kỳ 2000\,ms). Tích hợp cơ chế ngưỡng trễ (Hysteresis) hạn chế rung lắc cảnh báo.
     \item \textbf{TaskTinyML (Core 1, Chu kỳ 500\,ms):} Đưa vector đặc trưng đầu vào $[\text{smoke\_raw}, \text{flame\_val}, \text{temp}, \text{humi}]$ vào hàm suy luận mô hình \texttt{tinyml\_predict()} được nhúng trực tiếp trong tệp tiêu đề \texttt{tinyml\_fire\_model.h}.
     \item \textbf{TaskCommunication (Core 0, Chu kỳ 1000\,ms):} Đóng gói dữ liệu cảm biến, trạng thái suy luận AI và cờ cảnh báo thành chuỗi JSON chuẩn và gửi qua cổng Serial/UART lên IoT Gateway:
     \begin{lstlisting}[language=C, style=mystyle]
@@ -59,7 +60,7 @@ void sendTelemetryJSON(float smoke, int flame, float t, float h,
     \end{lstlisting}
 \end{enumerate}
 
-Đồng thời, firmware tích hợp bộ lọc chống rung lắc cảnh báo (Debounce Filter) yêu cầu điều kiện cháy phải duy trì tối thiểu 3 chu kỳ liên tiếp ($1.5\,\text{giây}$) trước khi kích hoạt còi và bơm, loại bỏ hoàn toàn các cảnh báo giả do nhiễu tia lửa hàn hoặc ánh sáng đèn huỳnh quang.
+Đồng thời, firmware tích hợp bộ lọc chống rung lắc cảnh báo (Debounce Filter) yêu cầu điều kiện cháy phải duy trì tối thiểu 3 chu kỳ liên tiếp ($1.5\,\text{giây}$) trước khi kích hoạt còi và đèn LED cảnh báo, loại bỏ hoàn toàn các cảnh báo giả do nhiễu tia lửa hàn hoặc ánh sáng đèn huỳnh quang.
 
 % =========================================================================
 \subsection{Truyền thông giữa các thiết bị}
@@ -179,7 +180,7 @@ Gateway tích hợp một máy chủ Web nhẹ Flask chạy tại cổng \texttt
     \caption{Giao diện Local SCADA thời gian thực chạy tại trạm Gateway (Minh chứng T10, N06)}
     \label{fig:t10_scada}
 \end{figure}
-Giao diện hiển thị trực quan thông số khói, lửa, nhiệt độ, dự đoán của mô hình AI, trạng thái kết nối Cloud (\textit{Online/Offline (Buffering)}) và số lượng gói tin đang đệm trong SQLite. Đồng thời cho phép kỹ thuật viên điều khiển còi báo và máy bơm tại chỗ thông qua các nút bấm ảo phản hồi tức thời.
+Giao diện hiển thị trực quan thông số khói, lửa, nhiệt độ, dự đoán của mô hình AI, trạng thái kết nối Cloud (\textit{Online/Offline (Buffering)}) và số lượng gói tin đang đệm trong SQLite. Đồng thời cho phép kỹ thuật viên điều khiển còi báo và đèn LED cảnh báo tại chỗ thông qua các nút bấm ảo phản hồi tức thời.
 
 % =========================================================================
 \subsection{Hiện thực mô hình Trí tuệ nhân tạo (T04, T05, T09)}
@@ -292,7 +293,7 @@ Danh mục 10 widgets bao gồm:
     \item \textbf{Widget 6 (Percent Card):} Mức độ tin cậy của thuật toán phân loại (AI Confidence \%).
     \item \textbf{Widget 7 (Timeseries Line Chart):} Biểu đồ lịch sử biến thiên nồng độ khói và nhiệt độ theo thời gian.
     \item \textbf{Widget 8 (Control Switch):} Công tắc đóng ngắt điều khiển còi báo động qua RPC (\texttt{setBuzzer}).
-    \item \textbf{Widget 9 (Control Switch):} Công tắc đóng ngắt điều khiển máy bơm dập lửa qua RPC (\texttt{setPump}).
+    \item \textbf{Widget 9 (Control Switch):} Công tắc điều khiển đèn chớp cảnh báo Strobe LED Beacon qua RPC (\texttt{manualSetLed} / \texttt{setLed}).
     \item \textbf{Widget 10 (Web In-App Notification):} Thẻ thông báo khẩn cấp màu đỏ hiển thị tức thời nội dung cảnh báo từ vi điều khiển gửi về hệ thống (Minh chứng tiêu chí T13).
 \end{enumerate}
 % =========================================================================

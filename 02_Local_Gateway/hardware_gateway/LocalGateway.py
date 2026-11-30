@@ -489,9 +489,10 @@ class LocalHardwareGateway:
                 self._mq2_alarm_active = True
             elif self._mq2_alarm_active and smoke <= 1650.0:
                 self._mq2_alarm_active = False
-            if not self._temperature_alarm_active and temperature >= 35.0:
+            # Demo threshold: 34.0 C to easily demonstrate fire alarm without damaging sensors (clear at 33.0 C)
+            if not self._temperature_alarm_active and temperature >= 34.0:
                 self._temperature_alarm_active = True
-            elif self._temperature_alarm_active and temperature <= 34.0:
+            elif self._temperature_alarm_active and temperature <= 33.0:
                 self._temperature_alarm_active = False
             self.local_alarm_active = (
                 self._mq2_alarm_active or self._temperature_alarm_active or flame == 1
@@ -833,7 +834,7 @@ class LocalHardwareGateway:
             f"Recipients: {', '.join(recipients)}\n"
             "Sensory Telemetry:\n"
             f"  - Smoke Sensor (MQ-2)   : {smoke_val:.0f} ADC\n"
-            f"  - Temperature (DHT20)   : {temp_val:.1f} C\n"
+            f"  - Temperature (DHT11)   : {temp_val:.1f} C\n"
             f"  - Flame Optical Sensor  : {'FLAME DETECTED' if flame_val == 1 else 'None'}\n"
             f"  - Edge AI / TinyML Risk : {risk_val:.1f}%\n"
             "Integrated 4-Tier Automated Actions:\n"
@@ -938,7 +939,6 @@ class LocalHardwareGateway:
                             payload["tier_3_cloud"] = "Active: ThingsBoard CRITICAL Alarm created"
                             payload["tier_4_customer"] = "Active: Broadcasted to Customer A, B, C via Email"
                             payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
-                            payload["smoke_level"] = s_val
                             payload["tinyml_fire"] = 1
                             self.dispatch_customer_notifications(payload, force=alarm_changed)
                         elif s_val >= 800.0:
@@ -949,7 +949,6 @@ class LocalHardwareGateway:
                             payload["tier_3_cloud"] = "Monitoring"
                             payload["tier_4_customer"] = "Standby"
                             payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
-                            payload["smoke_level"] = s_val
                             payload["tinyml_fire"] = 0
                         else:
                             payload["alarm_status"] = "NORMAL (SAFE)"
@@ -959,7 +958,6 @@ class LocalHardwareGateway:
                             payload["tier_3_cloud"] = "Cleared (Safe)"
                             payload["tier_4_customer"] = "Standby"
                             payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
-                            payload["smoke_level"] = s_val
                             payload["tinyml_fire"] = 0
 
                         with self.telemetry_lock:

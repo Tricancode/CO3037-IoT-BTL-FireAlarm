@@ -1,7 +1,7 @@
 # CoreIOT Fire Alarm Rule Chain Documentation
 
 ## Overview
-This rule chain processes real-time telemetry sent by the Local Gateway to CoreIOT / ThingsBoard. It evaluates sensor values (`temperature`, `smoke_level`) and Edge TinyML Inference Flags (`tinyml_fire`) to handle native Cloud alarm creation, clearance, and timeseries persistence.
+This rule chain processes real-time telemetry sent by the Local Gateway to CoreIOT / ThingsBoard. It evaluates sensor values (`temperature`, `smoke`) and Edge TinyML Inference Flags (`tinyml_fire`) to handle native Cloud alarm creation, clearance, and timeseries persistence.
 
 ---
 

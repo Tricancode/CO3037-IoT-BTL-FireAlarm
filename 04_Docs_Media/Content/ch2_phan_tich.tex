@@ -52,9 +52,9 @@ Hệ thống được phân rã thành 5 khối chức năng chính hoạt độ
 \subsection{Phân lớp tính năng}
 \subsubsection{Lớp cảm biến}
 \begin{itemize}
-    \item \textbf{Cảm biến khí gas/khói MQ-2:} Đọc qua kênh ADC 12-bit (GPIO 1), tầm đo $0 - 4095\text{ ADC}$. Không khí sạch đạt $140 - 220\text{ ADC}$, ngưỡng khói cảnh báo $800\text{ ADC}$, ngưỡng cháy $1800\text{ ADC}$.
-    \item \textbf{Cảm biến ngọn lửa bước sóng hồng ngoại:} Đọc qua kênh số GPIO 2. Bình thường ngõ ra mức 1, khi có lửa phát xạ bước sóng $760 - 1100\text{ nm}$ ngõ ra kéo về mức 0 (Active LOW).
-    \item \textbf{Cảm biến nhiệt độ và độ ẩm DHT11:} Đọc qua giao tiếp 1-Wire tại GPIO 4, chu kỳ lấy mẫu 1 giây, độ phân giải $1^\circ\text{C}$ và $1\% RH$.
+    \item \textbf{Cảm biến khí gas/khói MQ-2:} Đọc qua kênh ADC 12-bit tại chân A0 (GPIO 1), tầm đo $0 - 4095\text{ ADC}$. Không khí sạch đạt $140 - 220\text{ ADC}$, ngưỡng bật cảnh báo cháy $\ge 1800\text{ ADC}$ và ngưỡng xóa $\le 1650\text{ ADC}$.
+    \item \textbf{Cảm biến ngọn lửa bước sóng hồng ngoại:} Đọc qua kênh số chân D6 (GPIO 9), chế độ INPUT\_PULLUP. Bình thường ngõ ra mức 1, khi có lửa phát xạ bước sóng $760 - 1100\text{ nm}$ ngõ ra kéo về mức 0 (Active LOW).
+    \item \textbf{Cảm biến nhiệt độ và độ ẩm DHT11:} Đọc qua giao tiếp 1-Wire tại chân D7 (GPIO 10), chu kỳ lấy mẫu 2 giây, ngưỡng nhiệt bật $\ge 35.0^\circ\text{C}$ và tắt $\le 34.0^\circ\text{C}$.
 \end{itemize}
 % =========================================================================
 \subsubsection{Lớp giao tiếp}

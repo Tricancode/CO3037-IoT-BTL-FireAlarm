@@ -15,15 +15,15 @@ from typing import Any
 LEGACY_CHAT_KEYWORD = "".join(["tele", "gram"])
 
 
-def evaluate_telemetry(temperature: float, smoke_level: float, tinyml_fire: Any) -> str:
+def evaluate_telemetry(temperature: float, smoke: float, tinyml_fire: Any) -> str:
     """
     Python parity implementation matching CoreIOT Rule Chain Node 2 (Evaluate Fire Risk):
     - tinyml_fire supports bool, int (1), or string ('1', 'true')
-    - temperature > 50.0 OR smoke_level > 400 OR is_tinyml -> CRITICAL_ALARM
+    - temperature > 50.0 OR smoke > 400 OR is_tinyml -> CRITICAL_ALARM
     - Otherwise -> NORMAL
     """
     is_tinyml = tinyml_fire in (True, 1, "1", "true")
-    if temperature > 50.0 or smoke_level > 400 or is_tinyml:
+    if temperature > 50.0 or smoke > 400 or is_tinyml:
         return "CRITICAL_ALARM"
     return "NORMAL"
 

@@ -16,7 +16,7 @@
         "name": "Filter Telemetry",
         "debugMode": false,
         "configuration": {
-          "jsScript": "return typeof msg.temperature !== 'undefined' || typeof msg.smoke_level !== 'undefined' || typeof msg.tinyml_fire !== 'undefined';"
+          "jsScript": "return typeof msg.temperature !== 'undefined' || typeof msg.smoke !== 'undefined' || typeof msg.tinyml_fire !== 'undefined' || typeof msg.tinyml_risk !== 'undefined';"
         }
       },
       {
@@ -25,7 +25,7 @@
         "name": "Evaluate Fire Risk",
         "debugMode": false,
         "configuration": {
-          "jsScript": "var isTinyML = msg.tinyml_fire === true || msg.tinyml_fire === 1 || msg.tinyml_fire === '1' || msg.tinyml_fire === 'true';\nif (msg.temperature > 50.0 || msg.smoke_level > 400 || isTinyML) {\n    return ['True'];\n}\nreturn ['False'];"
+          "jsScript": "var smokeVal = typeof msg.smoke !== 'undefined' ? msg.smoke : 0;\nvar isTinyML = msg.tinyml_fire === true || msg.tinyml_fire === 1 || msg.tinyml_fire === '1' || msg.tinyml_fire === 'true' || (typeof msg.tinyml_risk !== 'undefined' && msg.tinyml_risk >= 70.0);\nif (msg.temperature > 50.0 || smokeVal > 400 || isTinyML) {\n    return ['True'];\n}\nreturn ['False'];"
         }
       },
       {
@@ -35,7 +35,7 @@
         "debugMode": false,
         "configuration": {
           "alarmType": "FIRE_ALARM",
-          "alarmDetailsBuildJs": "var details = { temperature: msg.temperature, smoke_level: msg.smoke_level, tinyml_fire: msg.tinyml_fire, location: metadata.deviceLocation || 'Zone 1', tier_1_hardware: 'Buzzer ON, LED ON, Servo 180, LCD Red Alert', tier_2_gateway: 'SCADA 5050 Alert Banner, SQLite WAL Logged', tier_3_cloud: 'ThingsBoard Cloud CRITICAL Alarm', tier_4_customer: 'Broadcasted to Customer A, B, C', customer_emails: 'customera@gmail.com, customerb@gmail.com, customerc@gmail.com' };\nreturn details;",
+          "alarmDetailsBuildJs": "var sVal = typeof msg.smoke !== 'undefined' ? msg.smoke : 0;\nvar tFire = typeof msg.tinyml_fire !== 'undefined' ? msg.tinyml_fire : (typeof msg.tinyml_risk !== 'undefined' && msg.tinyml_risk >= 70 ? 1 : 0);\nvar details = { temperature: msg.temperature, smoke: sVal, tinyml_fire: tFire, location: metadata.deviceLocation || 'Zone 1', tier_1_hardware: 'Buzzer ON, LED ON, Servo 180, LCD Red Alert', tier_2_gateway: 'SCADA 5050 Alert Banner, SQLite WAL Logged', tier_3_cloud: 'ThingsBoard Cloud CRITICAL Alarm', tier_4_customer: 'Broadcasted to Customer A, B, C', customer_emails: 'customera@gmail.com, customerb@gmail.com, customerc@gmail.com' };\nreturn details;",
           "severity": "CRITICAL",
           "propagate": true,
           "useMessageAlarmData": false,
