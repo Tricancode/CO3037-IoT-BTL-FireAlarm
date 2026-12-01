@@ -25,7 +25,7 @@
         "name": "Evaluate Fire Risk",
         "debugMode": false,
         "configuration": {
-          "jsScript": "var smokeVal = typeof msg.smoke !== 'undefined' ? msg.smoke : 0;\nvar isTinyML = msg.tinyml_fire === true || msg.tinyml_fire === 1 || msg.tinyml_fire === '1' || msg.tinyml_fire === 'true' || (typeof msg.tinyml_risk !== 'undefined' && msg.tinyml_risk >= 70.0);\nif (msg.temperature > 50.0 || smokeVal > 400 || isTinyML) {\n    return ['True'];\n}\nreturn ['False'];"
+          "jsScript": "var smokeVal = typeof msg.smoke !== 'undefined' ? msg.smoke : 0;\nvar isTinyML = msg.tinyml_fire === true || msg.tinyml_fire === 1 || msg.tinyml_fire === '1' || msg.tinyml_fire === 'true' || (typeof msg.tinyml_risk !== 'undefined' && msg.tinyml_risk >= 70.0);\nif (msg.temperature >= 34.0 || smokeVal >= 1800 || isTinyML) {\n    return ['True'];\n}\nreturn ['False'];"
         }
       },
       {

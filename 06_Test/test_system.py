@@ -135,6 +135,10 @@ class TestGatewayInfrastructure(unittest.TestCase):
         self.assertEqual(len(remaining), 1)
         self.assertEqual(json.loads(remaining[0][1])["smoke"], 12.0)
 
+        # Verify direct synced=1 insertion does not queue for double-publish
+        self.repo.insert({"smoke": 180.0, "flame": 0, "servo": 0}, synced=1)
+        self.assertEqual(self.repo.count_unsynced(), 1)
+
     def test_embedded_web_monitor_endpoints(self):
         """Verify Keen Dashboards UI HTML delivery and REST API endpoints."""
         latest_data = {
@@ -458,6 +462,21 @@ class TestEmergencyNotificationDispatch(unittest.TestCase):
             self.assertIn("[Tier 2 - Local Gateway]", content)
             self.assertIn("[Tier 3 - ThingsBoard Cloud]", content)
             self.assertIn("[Tier 4 - Customer Dispatch]", content)
+            self.assertIn("Servo Door GPIO 5 Closed 180 deg", content)
+
+    def test_synchronized_thresholds_and_script_defaults(self):
+        """Verify synced thresholds across components and script defaults."""
+        detector = IsolationDetector()
+        self.assertEqual(detector.TEMPERATURE_ALARM_THRESHOLD_C, 34.0)
+        self.assertEqual(detector.TEMP_SAFE_BOUND, 33.0)
+        self.assertEqual(detector.SMOKE_ALARM_THRESHOLD, 1800.0)
+
+        is_anom_temp, _ = detector.update_and_predict(180.0, 34.0, 0.0)
+        self.assertEqual(is_anom_temp, 1)
+
+        from dashboard.upload_ota_firmware import DEFAULT_BIN_PATH
+        self.assertTrue(str(DEFAULT_BIN_PATH).endswith("firmware_v1.0.2.bin"))
+        self.assertTrue(DEFAULT_BIN_PATH.exists(), f"Missing OTA bin: {DEFAULT_BIN_PATH}")
 
 
 if __name__ == "__main__":

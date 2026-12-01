@@ -32,9 +32,9 @@ class IsolationDetector:
     # Keep these limits aligned with the ESP32 firmware's MQ-2 and DHT alarm
     # thresholds. The MQ-2 input is the raw 12-bit ADC value, not ppm.
     SMOKE_ALARM_THRESHOLD = 1800.0
-    TEMPERATURE_ALARM_THRESHOLD_C = 37.0
+    TEMPERATURE_ALARM_THRESHOLD_C = 34.0
     SMOKE_SAFE_BOUND = 800.0
-    TEMP_SAFE_BOUND = 34.0
+    TEMP_SAFE_BOUND = 33.0
 
     def __init__(
         self,

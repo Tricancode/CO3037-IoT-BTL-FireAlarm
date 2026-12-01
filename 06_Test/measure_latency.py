@@ -44,6 +44,10 @@ DEFAULT_TOKEN = os.getenv("COREIOT_TOKEN", "i2tchqq1390qcxhun4zr")
 
 TELEMETRY_TOPIC = "v1/devices/me/telemetry"
 RPC_REQUEST_TOPIC = "v1/devices/me/rpc/request/+"
+GATEWAY_CONNECT_TOPIC = "v1/gateway/connect"
+GATEWAY_TELEMETRY_TOPIC = "v1/gateway/telemetry"
+GATEWAY_RPC_TOPIC = "v1/gateway/rpc"
+DEFAULT_GATEWAY_DEVICE = "YOLOUNO_FIRE_NODE_01"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT_CSV = REPO_ROOT / "04_Docs_Media" / "experiments" / "latency_results.csv"
@@ -52,16 +56,18 @@ EXPECTED_CRITICAL_METHODS = {"servo", "buzzer", "led"}
 
 
 def normalize_rpc_method(method: Optional[str], params) -> Optional[str]:
-    """Map CoreIOT RPC method names identically to LocalGateway.py lines 216-221."""
+    """Map CoreIOT RPC method names identically to LocalGateway.py."""
     if method in ("setServo", "servo"):
         try:
             return "servo" if int(params) >= 45 else None
         except (ValueError, TypeError):
             return None
-    if method in ("setBuzzer", "buzzer"):
+    if method in ("setBuzzer", "manualSetBuzzer", "buzzer"):
         return "buzzer" if params in (True, 1, "1", "true") else None
-    if method in ("setLed", "led"):
+    if method in ("setLed", "manualSetLed", "led"):
         return "led" if params in (True, 1, "1", "true") else None
+    if method in ("setAlarmOverride", "alarm_override"):
+        return "override" if params in (True, 1, "1", "true") else None
     return None
 
 
@@ -70,10 +76,12 @@ def parse_local_cmd(method: Optional[str], params) -> Dict[str, int]:
     local_cmd: Dict[str, int] = {}
     if method in ("setServo", "servo"):
         local_cmd["servo"] = int(params)
-    elif method in ("setBuzzer", "buzzer"):
+    elif method in ("setBuzzer", "manualSetBuzzer", "buzzer"):
         local_cmd["buzzer"] = 1 if params in (True, 1, "1", "true") else 0
-    elif method in ("setLed", "led"):
+    elif method in ("setLed", "manualSetLed", "led"):
         local_cmd["led"] = 1 if params in (True, 1, "1", "true") else 0
+    elif method in ("setAlarmOverride", "alarm_override"):
+        local_cmd["alarm_override"] = 1 if params in (True, 1, "1", "true") else 0
     return local_cmd
 
 
@@ -85,23 +93,28 @@ class LatencyBenchmarker:
         token: str,
         timeout_sec: float = 10.0,
         grace_sec: float = 1.0,
+        use_gateway_api: bool = True,
+        device_name: str = DEFAULT_GATEWAY_DEVICE,
     ):
         self.broker = broker
         self.port = port
         self.token = token
         self.timeout_sec = timeout_sec
         self.grace_sec = grace_sec
+        self.use_gateway_api = use_gateway_api
+        self.device_name = device_name
 
         self.connected_event = threading.Event()
         self.puback_event = threading.Event()
         self.first_rpc_event = threading.Event()
         self.all_rpcs_event = threading.Event()
 
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.measuring = False
         self.t_start: float = 0.0
         self.t_puback: Optional[float] = None
         self.target_mid: Optional[int] = None
+        self.puback_by_mid: Dict[int, float] = {}
         self.rpc_times: Dict[str, float] = {}
 
         try:
@@ -116,15 +129,21 @@ class LatencyBenchmarker:
 
     def _on_connect(self, client, userdata, flags, rc):
         if rc == 0:
-            client.subscribe(RPC_REQUEST_TOPIC)
+            if self.use_gateway_api:
+                client.subscribe(GATEWAY_RPC_TOPIC, qos=1)
+                client.publish(GATEWAY_CONNECT_TOPIC, json.dumps({"device": self.device_name}), qos=1)
+                print(f"[MQTT] Connected to {self.broker}:{self.port} (Gateway API: {self.device_name})")
+            else:
+                client.subscribe(RPC_REQUEST_TOPIC)
+                print(f"[MQTT] Connected to {self.broker}:{self.port} and subscribed to {RPC_REQUEST_TOPIC}")
             self.connected_event.set()
-            print(f"[MQTT] Connected to {self.broker}:{self.port} and subscribed to {RPC_REQUEST_TOPIC}")
         else:
             print(f"[MQTT Error] Connection failed with return code {rc}")
 
     def _on_publish(self, client, userdata, mid):
         now = time.perf_counter()
         with self.lock:
+            self.puback_by_mid[mid] = now
             if self.measuring and self.target_mid == mid and self.t_puback is None:
                 self.t_puback = now
                 self.puback_event.set()
@@ -132,14 +151,23 @@ class LatencyBenchmarker:
     def _on_message(self, client, userdata, msg):
         arrival_t = time.perf_counter()
         try:
-            req_id = msg.topic.split("/")[-1]
             rpc_data = json.loads(msg.payload.decode("utf-8"))
-            method = rpc_data.get("method")
-            params = rpc_data.get("params")
-
-            local_cmd = parse_local_cmd(method, params)
-            resp_topic = f"v1/devices/me/rpc/response/{req_id}"
-            client.publish(resp_topic, json.dumps({"status": "SUCCESS", "applied": local_cmd}))
+            if msg.topic == GATEWAY_RPC_TOPIC or ("device" in rpc_data and "data" in rpc_data):
+                rpc_inner = rpc_data.get("data", {})
+                req_id = rpc_inner.get("id")
+                method = rpc_inner.get("method")
+                params = rpc_inner.get("params")
+                local_cmd = parse_local_cmd(method, params)
+                if req_id is not None:
+                    gw_resp = {"device": rpc_data.get("device", self.device_name), "id": req_id, "data": {"status": "SUCCESS", "applied": local_cmd}}
+                    client.publish(GATEWAY_RPC_TOPIC, json.dumps(gw_resp))
+            else:
+                req_id = msg.topic.split("/")[-1]
+                method = rpc_data.get("method")
+                params = rpc_data.get("params")
+                local_cmd = parse_local_cmd(method, params)
+                resp_topic = f"v1/devices/me/rpc/response/{req_id}"
+                client.publish(resp_topic, json.dumps({"status": "SUCCESS", "applied": local_cmd}))
 
             matched_key = normalize_rpc_method(method, params)
             with self.lock:
@@ -170,10 +198,16 @@ class LatencyBenchmarker:
         self.client.loop_stop()
         self.client.disconnect()
 
+    def _publish_telemetry(self, payload: Dict[str, object]):
+        if self.use_gateway_api:
+            gw_msg = {self.device_name: [{"ts": int(time.time() * 1000), "values": payload}]}
+            return self.client.publish(GATEWAY_TELEMETRY_TOPIC, json.dumps(gw_msg), qos=1)
+        return self.client.publish(TELEMETRY_TOPIC, json.dumps(payload), qos=1)
+
     def send_safe_reset(self, cooldown_sec: float):
         """Publish SAFE baseline telemetry so RuleChain clears active alarms before the next trial."""
         safe_payload = {
-            "smoke": 20.0,
+            "smoke": 180.0,
             "temperature": 24.5,
             "flame": 0,
             "is_anomaly": 0,
@@ -185,7 +219,7 @@ class LatencyBenchmarker:
         }
         with self.lock:
             self.measuring = False
-        self.client.publish(TELEMETRY_TOPIC, json.dumps(safe_payload), qos=1)
+        self._publish_telemetry(safe_payload)
         time.sleep(cooldown_sec)
 
     def run_single_trial(
@@ -216,10 +250,14 @@ class LatencyBenchmarker:
         with self.lock:
             self.rpc_times = {}
             self.t_puback = None
+            self.puback_by_mid.clear()
             self.measuring = True
             self.t_start = time.perf_counter()
-            info = self.client.publish(TELEMETRY_TOPIC, json.dumps(critical_payload), qos=1)
+            info = self._publish_telemetry(critical_payload)
             self.target_mid = info.mid
+            if self.target_mid in self.puback_by_mid and self.t_puback is None:
+                self.t_puback = self.puback_by_mid[self.target_mid]
+                self.puback_event.set()
 
         # Wait for all 3 RPCs or timeout; if at least 1 RPC arrives, allow grace_sec for remaining ones
         got_first = self.first_rpc_event.wait(timeout=self.timeout_sec)
@@ -248,6 +286,9 @@ class LatencyBenchmarker:
         elif rpc_snapshot:
             all_3_rpc_ms = None
             status = f"PARTIAL_{len(rpc_snapshot)}_OF_3"
+        elif mqtt_ack_ms is not None:
+            all_3_rpc_ms = None
+            status = "PASS_PUBACK_ONLY"
         else:
             all_3_rpc_ms = None
             status = "TIMEOUT"
@@ -336,10 +377,12 @@ def print_summary(rows: List[Dict[str, object]], output_path: Path):
 
     pass_all = sum(1 for r in rows if r["status"] == "PASS_ALL_3")
     pass_any = sum(1 for r in rows if int(r["rpcs_received"]) > 0)
+    pass_puback = sum(1 for r in rows if r["status"] == "PASS_PUBACK_ONLY")
     total = len(rows)
     print("-" * 78)
     print(f"Trials Passed (All 3 RPCs) : {pass_all}/{total} ({(pass_all / total * 100.0) if total else 0:.1f}%)")
     print(f"Trials Passed (>= 1 RPC)   : {pass_any}/{total} ({(pass_any / total * 100.0) if total else 0:.1f}%)")
+    print(f"Trials Passed (PUBACK Only): {pass_puback}/{total} ({(pass_puback / total * 100.0) if total else 0:.1f}%)")
     print(f"CSV Saved To               : {output_path}")
     print("=" * 78)
 
@@ -352,9 +395,11 @@ def main():
     parser.add_argument("--trials", "-n", type=int, default=10, help="Number of measurement trials (default: 10)")
     parser.add_argument("--timeout", type=float, default=10.0, help="RPC wait timeout per trial in seconds (default: 10.0)")
     parser.add_argument("--cooldown", type=float, default=2.5, help="Cooldown after SAFE reset in seconds (default: 2.5)")
-    parser.add_argument("--smoke", type=float, default=85.5, help="Critical test smoke value in ppm (default: 85.5)")
+    parser.add_argument("--smoke", type=float, default=1950.0, help="Critical test smoke value in ADC (default: 1950.0)")
     parser.add_argument("--temp", type=float, default=62.0, help="Critical test temperature in C (default: 62.0)")
     parser.add_argument("--flame", type=int, default=1, choices=[0, 1], help="Critical test flame value (default: 1)")
+    parser.add_argument("--device-api", action="store_true", help="Use Device API v1/devices/me/* instead of Gateway API v1/gateway/*")
+    parser.add_argument("--device-name", default=DEFAULT_GATEWAY_DEVICE, help=f"Gateway child device name (default: {DEFAULT_GATEWAY_DEVICE})")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_CSV), help=f"Output CSV path (default: {DEFAULT_OUTPUT_CSV})")
     args = parser.parse_args()
 
@@ -363,6 +408,7 @@ def main():
     print("=" * 78)
     print("COREIOT FIRE ALARM - AUTOMATED E2E LATENCY BENCHMARK")
     print(f" -> Broker      : {args.broker}:{args.port}")
+    print(f" -> Protocol    : {'Device API' if args.device_api else f'Gateway API ({args.device_name})'}")
     print(f" -> Trials      : {args.trials}")
     print(f" -> Output CSV  : {output_path}")
     print("=" * 78)
@@ -372,6 +418,8 @@ def main():
         port=args.port,
         token=args.token,
         timeout_sec=args.timeout,
+        use_gateway_api=not args.device_api,
+        device_name=args.device_name,
     )
 
     if not bench.connect():

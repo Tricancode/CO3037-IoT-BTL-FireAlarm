@@ -42,7 +42,7 @@ DEFAULT_TITLE = "yolo_firmware"
 DEFAULT_VERSION = "1.0.1"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_BIN_PATH = PROJECT_ROOT / "01_Firmware_EndNode" / ".pio" / "build" / "yolo_uno" / "firmware.bin"
+DEFAULT_BIN_PATH = PROJECT_ROOT / "01_Firmware_EndNode" / "firmware_v1.0.2.bin"
 
 
 def compute_sha256(filepath: Path) -> str:

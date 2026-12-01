@@ -107,7 +107,7 @@ def main():
         description="Deploy CoreIOT Fire Alarm Rule Chain"
     )
     parser.add_argument("--host", default="localhost", help="CoreIOT server host")
-    parser.add_argument("--port", type=int, default=8080, help="CoreIOT server port")
+    parser.add_argument("--port", type=int, default=9090, help="CoreIOT server port")
     parser.add_argument("--username", default="tenant@thingsboard.org", help="CoreIOT username")
     parser.add_argument("--password", default="tenant", help="CoreIOT password")
     parser.add_argument(

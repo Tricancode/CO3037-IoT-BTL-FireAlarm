@@ -621,11 +621,11 @@ HTML_DASHBOARD = """<!DOCTYPE html>
                     const descTemp = document.getElementById('desc-temp');
                     if (elTemp && descTemp) {
                         elTemp.innerText = tempVal;
-                        if (tempVal >= 50.0) {
+                        if (tempVal >= 34.0) {
                             elTemp.style.color = '#c0392b';
                             descTemp.innerText = 'OVERHEAT: FIRE TEMPERATURE DETECTED';
                             descTemp.style.color = '#c0392b';
-                        } else if (tempVal >= 38.0) {
+                        } else if (tempVal >= 32.0) {
                             elTemp.style.color = '#d35400';
                             descTemp.innerText = 'ELEVATED TEMPERATURE WARNING';
                             descTemp.style.color = '#d35400';
@@ -643,7 +643,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
                 const descFlame = document.getElementById('desc-flame');
                 const banner = document.getElementById('alert-banner');
 
-                if (isFlame || (data.smoke && data.smoke >= 1800) || (data.temperature && data.temperature >= 50.0)) {
+                if (isFlame || (data.smoke && data.smoke >= 1800) || (data.temperature && data.temperature >= 34.0)) {
                     valFlame.innerText = 'FLAME DETECTED';
                     valFlame.className = 'metric-state text-danger';
                     descFlame.innerText = 'ACTIVE FIRE OR HIGH SMOKE DETECTED';
@@ -765,9 +765,15 @@ class OfflineBufferRepository:
         self.lock = threading.Lock()
         self._init_db()
 
+    def _connect(self) -> sqlite3.Connection:
+        """Open a SQLite connection configured with busy timeout for concurrent access."""
+        conn = sqlite3.connect(self.db_file, timeout=30.0)
+        conn.execute("PRAGMA busy_timeout=5000;")
+        return conn
+
     def _init_db(self):
         with self.lock:
-            conn = sqlite3.connect(self.db_file)
+            conn = self._connect()
             try:
                 conn.execute("PRAGMA journal_mode=WAL;")
                 conn.execute("PRAGMA synchronous=NORMAL;")
@@ -783,14 +789,14 @@ class OfflineBufferRepository:
             finally:
                 conn.close()
 
-    def insert(self, payload: dict):
-        """Append a telemetry record to local offline buffer."""
+    def insert(self, payload: dict, synced: int = 0):
+        """Append a telemetry record to local buffer with optional sync state."""
         with self.lock:
-            conn = sqlite3.connect(self.db_file)
+            conn = self._connect()
             try:
                 conn.execute(
-                    "INSERT INTO telemetry_buffer (payload, timestamp, synced) VALUES (?, ?, 0)",
-                    (json.dumps(payload), time.time()),
+                    "INSERT INTO telemetry_buffer (payload, timestamp, synced) VALUES (?, ?, ?)",
+                    (json.dumps(payload), time.time(), int(synced)),
                 )
                 conn.commit()
             finally:
@@ -799,7 +805,7 @@ class OfflineBufferRepository:
     def fetch_unsynced(self, limit: int = 50) -> List[Tuple[int, str]]:
         """Retrieve unsynced telemetry packets in FIFO order."""
         with self.lock:
-            conn = sqlite3.connect(self.db_file)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute(
@@ -815,7 +821,7 @@ class OfflineBufferRepository:
         if not record_ids:
             return
         with self.lock:
-            conn = sqlite3.connect(self.db_file)
+            conn = self._connect()
             try:
                 placeholders = ",".join("?" * len(record_ids))
                 conn.execute(
@@ -829,7 +835,7 @@ class OfflineBufferRepository:
     def count_unsynced(self) -> int:
         """Count the number of buffered packets awaiting synchronization."""
         with self.lock:
-            conn = sqlite3.connect(self.db_file)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute("SELECT COUNT(*) FROM telemetry_buffer WHERE synced = 0")
@@ -844,7 +850,7 @@ class OfflineBufferRepository:
         """Purge synchronized records older than the specified retention window to avoid database bloat."""
         cutoff_time = time.time() - (older_than_days * 86400.0)
         with self.lock:
-            conn = sqlite3.connect(self.db_file)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute(

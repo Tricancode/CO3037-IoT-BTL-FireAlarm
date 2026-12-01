@@ -16,8 +16,10 @@ Strictly English logs, UI, and comments. Zero icons or emojis.
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -70,16 +72,26 @@ GATEWAY_TELEMETRY_TOPIC = "v1/gateway/telemetry"
 GATEWAY_RPC_TOPIC = "v1/gateway/rpc"
 
 
-def parse_uart_payload(line: str) -> Optional[Dict[str, Any]]:
+def parse_uart_payload(line: Any) -> Optional[Dict[str, Any]]:
     """Parse UART telemetry lines supporting both JSON and 01_Firmware_EndNode format."""
     if not line:
         return None
+    if isinstance(line, bytes):
+        line = line.decode("utf-8", errors="ignore")
+    elif not isinstance(line, str):
+        return None
     cleaned = line.strip()
+    if not cleaned:
+        return None
 
     # 1. Standard JSON string
     if cleaned.startswith("{") and cleaned.endswith("}"):
         try:
             data = json.loads(cleaned)
+            if not isinstance(data, dict):
+                return None
+            if any(isinstance(v, float) and not math.isfinite(v) for v in data.values()):
+                return None
             if "temp" in data and "temperature" not in data:
                 data["temperature"] = data["temp"]
             if "humi" in data and "humidity" not in data:
@@ -87,7 +99,7 @@ def parse_uart_payload(line: str) -> Optional[Dict[str, Any]]:
             if "risk" in data and "tinyml_risk" not in data:
                 data["tinyml_risk"] = data["risk"]
             return data
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, ValueError, TypeError):
             pass
 
     # 2. Text log from 01_Firmware_EndNode (main.cpp line 159)
@@ -103,10 +115,14 @@ def parse_uart_payload(line: str) -> Optional[Dict[str, Any]]:
         flame_val = 1 if ("PHAT HIEN" in flame_str or flame_str == "1") else 0
         try:
             temp_val = float(m.group(3))
+            if not math.isfinite(temp_val):
+                temp_val = 27.0
         except ValueError:
             temp_val = 27.0
         try:
             hum_val = float(m.group(4))
+            if not math.isfinite(hum_val):
+                hum_val = 60.0
         except ValueError:
             hum_val = 60.0
 
@@ -438,6 +454,7 @@ class LocalHardwareGateway:
         self.mqtt_client.on_message = self.on_mqtt_message
 
         # 7. Keen Dashboards HTTP Monitor
+        self.web_port = web_port
         self.web_monitor = EmbeddedWebMonitor(host="0.0.0.0", port=web_port)
         self.running = False
 
@@ -677,6 +694,25 @@ class LocalHardwareGateway:
             downloaded_size = fw_file.stat().st_size
             print(f"[CoreIOT OTA] Step 2/4: Downloaded {downloaded_size} bytes to {fw_file}")
 
+            # Verify cryptographic checksum against shared attributes before marking VERIFIED
+            expected_checksum = shared.get("fw_checksum")
+            checksum_algo = str(shared.get("fw_checksum_algorithm") or "SHA256").strip().upper()
+            if expected_checksum:
+                if checksum_algo == "SHA256":
+                    hasher = hashlib.sha256()
+                elif checksum_algo == "MD5":
+                    hasher = hashlib.md5()
+                else:
+                    raise RuntimeError(f"Unsupported OTA checksum algorithm: {checksum_algo}")
+                with open(fw_file, "rb") as f_chk:
+                    while chunk := f_chk.read(65536):
+                        hasher.update(chunk)
+                actual_checksum = hasher.hexdigest().lower()
+                if actual_checksum != str(expected_checksum).strip().lower():
+                    raise RuntimeError(
+                        f"Checksum mismatch ({checksum_algo}): expected {expected_checksum}, got {actual_checksum}"
+                    )
+
             # State: DOWNLOADED & VERIFIED
             self.mqtt_client.publish(TELEMETRY_TOPIC, json.dumps({"fw_state": "DOWNLOADED"}), qos=1)
             self.mqtt_client.publish(TELEMETRY_TOPIC, json.dumps({"fw_state": "VERIFIED"}), qos=1)
@@ -685,28 +721,23 @@ class LocalHardwareGateway:
             print(f"[CoreIOT OTA] Step 3/4: Notifying CoreIOT: UPDATING. Flashing ESP32-S3...")
             self.mqtt_client.publish(TELEMETRY_TOPIC, json.dumps({"fw_state": "UPDATING"}), qos=1)
 
-            # Find espota.py in PlatformIO tools or fallback
+            # Find espota.py in PlatformIO tools
             espota_candidates = list(Path.home().glob(".platformio/**/espota.py"))
             espota_tool = str(espota_candidates[0]) if espota_candidates else None
 
-            flashed = False
             target_ip = self.esp32_ip or os.getenv("ESP32_IP")
+            if not target_ip:
+                raise RuntimeError("ESP32-S3 is not connected / Wi-Fi IP unavailable for OTA.")
+            if not espota_tool:
+                raise RuntimeError("PlatformIO espota.py tool not found; cannot flash ESP32-S3.")
 
-            if target_ip and espota_tool:
-                print(f"[CoreIOT OTA] Pushing binary over Wi-Fi via ArduinoOTA to {target_ip}:3232...")
-                cmd = [sys.executable, espota_tool, "-i", target_ip, "-p", "3232", "-f", str(fw_file)]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-                if proc.returncode == 0:
-                    print(f"[CoreIOT OTA] Wireless ArduinoOTA flash succeeded!")
-                    flashed = True
-                else:
-                    print(f"[CoreIOT OTA] espota output: {proc.stdout} {proc.stderr}")
-
-            if not flashed:
-                print(f"[CoreIOT OTA] Saved new firmware.bin for deployment.")
-                target_bin = ota_dir / "firmware.bin"
-                shutil.copyfile(fw_file, target_bin)
-                flashed = True
+            print(f"[CoreIOT OTA] Pushing binary over Wi-Fi via ArduinoOTA to {target_ip}:3232...")
+            cmd = [sys.executable, espota_tool, "-i", target_ip, "-p", "3232", "-f", str(fw_file)]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+            if proc.returncode != 0:
+                err_detail = (proc.stderr or proc.stdout or "").strip()
+                raise RuntimeError(f"ArduinoOTA flash failed (exit code {proc.returncode}): {err_detail}")
+            print(f"[CoreIOT OTA] Wireless ArduinoOTA flash succeeded!")
 
             # 4. State: UPDATED
             time.sleep(3)
@@ -761,44 +792,47 @@ class LocalHardwareGateway:
                 print(f"[Command Worker Error] {e}")
 
     # --- Store & Forward Synchronization Worker ---
+    def _sync_once(self):
+        """Execute a single Store-and-Forward synchronization cycle."""
+        try:
+            cloud_ok = False
+            with self.telemetry_lock:
+                cloud_ok = self.latest_telemetry["cloud_connected"]
+                self.latest_telemetry["buffer_count"] = self.buffer_repo.count_unsynced()
+
+            if cloud_ok:
+                unsynced = self.buffer_repo.fetch_unsynced(limit=25)
+                synced_ids = []
+                for rec_id, payload_str in unsynced:
+                    if self.use_gateway_api:
+                        rec_data = json.loads(payload_str)
+                        gw_dev = "YOLOUNO_FIRE_NODE_01" if self.device_name == "FireAlarm_Gateway" else self.device_name
+                        gw_msg = {gw_dev: [{"ts": int(time.time() * 1000), "values": rec_data}]}
+                        info = self.mqtt_client.publish(GATEWAY_TELEMETRY_TOPIC, json.dumps(gw_msg), qos=1)
+                    else:
+                        info = self.mqtt_client.publish(TELEMETRY_TOPIC, payload_str, qos=1)
+
+                    if info.rc == mqtt.MQTT_ERR_SUCCESS:
+                        synced_ids.append(rec_id)
+                    else:
+                        break
+
+                if synced_ids:
+                    self.buffer_repo.mark_synced(synced_ids)
+                    print(f"[Buffer Sync] Synchronized {len(synced_ids)} buffered records to CoreIOT.")
+
+                # Periodic SQLite housekeeping: purge synced records older than 7 days
+                purged = self.buffer_repo.purge_synced(older_than_days=7.0)
+                if purged > 0:
+                    print(f"[Buffer Maintenance] Purged {purged} expired synced records from offline database.")
+
+        except Exception as e:
+            print(f"[Sync Worker Error] Synchronization error: {e}")
+
     def sync_worker(self):
         """Worker thread periodically syncing buffered SQLite records to CoreIOT Cloud."""
         while self.running:
-            try:
-                cloud_ok = False
-                with self.telemetry_lock:
-                    cloud_ok = self.latest_telemetry["cloud_connected"]
-                    self.latest_telemetry["buffer_count"] = self.buffer_repo.count_unsynced()
-
-                if cloud_ok:
-                    unsynced = self.buffer_repo.fetch_unsynced(limit=25)
-                    synced_ids = []
-                    for rec_id, payload_str in unsynced:
-                        if self.use_gateway_api:
-                            rec_data = json.loads(payload_str)
-                            gw_dev = "YOLOUNO_FIRE_NODE_01" if self.device_name == "FireAlarm_Gateway" else self.device_name
-                            gw_msg = {gw_dev: [{"ts": int(time.time() * 1000), "values": rec_data}]}
-                            info = self.mqtt_client.publish(GATEWAY_TELEMETRY_TOPIC, json.dumps(gw_msg), qos=1)
-                        else:
-                            info = self.mqtt_client.publish(TELEMETRY_TOPIC, payload_str, qos=1)
-
-                        if info.rc == mqtt.MQTT_ERR_SUCCESS:
-                            synced_ids.append(rec_id)
-                        else:
-                            break
-
-                    if synced_ids:
-                        self.buffer_repo.mark_synced(synced_ids)
-                        print(f"[Buffer Sync] Synchronized {len(synced_ids)} buffered records to CoreIOT.")
-
-                    # Periodic SQLite housekeeping: purge synced records older than 7 days
-                    purged = self.buffer_repo.purge_synced(older_than_days=7.0)
-                    if purged > 0:
-                        print(f"[Buffer Maintenance] Purged {purged} expired synced records from offline database.")
-
-            except Exception as e:
-                print(f"[Sync Worker Error] Synchronization error: {e}")
-
+            self._sync_once()
             time.sleep(3.0)
 
     # --- Web Local Monitor UI Providers ---
@@ -838,7 +872,7 @@ class LocalHardwareGateway:
             f"  - Flame Optical Sensor  : {'FLAME DETECTED' if flame_val == 1 else 'None'}\n"
             f"  - Edge AI / TinyML Risk : {risk_val:.1f}%\n"
             "Integrated 4-Tier Automated Actions:\n"
-            "  [Tier 1 - ESP32 Hardware]  : Buzzer GPIO 6 ON, Warning LED GPIO 17 ON, Servo Door GPIO 5 Open 180 deg, TFT LCD Red Alert.\n"
+            "  [Tier 1 - ESP32 Hardware]  : Buzzer GPIO 6 ON, Warning LED GPIO 17 ON, Servo Door GPIO 5 Closed 180 deg, TFT LCD Red Alert.\n"
             "  [Tier 2 - Local Gateway]   : Web SCADA Port 5050 Alert Banner, SQLite WAL Persisted.\n"
             "  [Tier 3 - ThingsBoard Cloud]: CRITICAL FIRE_ALARM Created, Auto-cleared on Safe.\n"
             "  [Tier 4 - Customer Dispatch]: Emergency Email Dispatched to Customers A, B, C.\n"
@@ -860,6 +894,105 @@ class LocalHardwareGateway:
         except Exception as err:
             print(f"[Tier 4 Dispatch Log Warning] {err}")
 
+    def _process_line(self, line: str) -> None:
+        """Process a single incoming telemetry or log line from the hardware adapter."""
+        if "[WiFi] Connected! IP Address:" in line:
+            m_ip = re.search(r'\[WiFi\]\s*Connected!\s*IP\s*Address:\s*([\d\.]+)', line)
+            if m_ip:
+                self.esp32_ip = m_ip.group(1).strip()
+                print(f"[CoreIOT OTA] Discovered ESP32-S3 Wi-Fi IP Address: {self.esp32_ip}")
+
+        payload = parse_uart_payload(line)
+        if not payload:
+            raw_tag = "BLE Raw Log" if self.transport == "ble" else "UART Raw Log"
+            print(f"[{raw_tag}] {line}")
+            return
+
+        try:
+            if payload.get("ip") and payload.get("ip") != "none" and self.esp32_ip != payload.get("ip"):
+                self.esp32_ip = payload.get("ip")
+                print(f"[CoreIOT OTA] Discovered ESP32-S3 Wi-Fi IP Address from telemetry: {self.esp32_ip}")
+            # Run Isolation Forest Anomaly Detection
+            s_val = float(payload.get("smoke", 0.0))
+            t_val = float(payload.get("temperature", 24.0))
+            f_val = float(payload.get("flame", 0.0))
+            is_anom, anom_score = self.detector.update_and_predict(s_val, t_val, f_val)
+            payload["is_anomaly"] = is_anom
+            payload["anomaly_score"] = anom_score
+
+            now_ts = time.time()
+
+            sensor_alarm, alarm_changed = self.update_sensor_alarm_state(payload)
+            if sensor_alarm:
+                payload["alarm_status"] = "CRITICAL FIRE HAZARD"
+                payload["alarm_notification"] = f"[CRITICAL NOTIFICATION] Fire detected! Smoke: {s_val:.0f} ADC, Temp: {t_val:.1f}C. Auto lockdown active!"
+                payload["tier_1_hardware"] = "Active: Buzzer ON, LED ON, Servo 180 deg, LCD Red Alert"
+                payload["tier_2_gateway"] = "Active: SCADA 5050 Alert Banner, SQLite WAL Persisted"
+                payload["tier_3_cloud"] = "Active: ThingsBoard CRITICAL Alarm created"
+                payload["tier_4_customer"] = "Active: Broadcasted to Customer A, B, C via Email"
+                payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
+                payload["tinyml_fire"] = 1
+                self.dispatch_customer_notifications(payload, force=alarm_changed)
+            elif s_val >= 800.0:
+                payload["alarm_status"] = "WARNING: HIGH SMOKE"
+                payload["alarm_notification"] = f"[WARNING NOTIFICATION] Smoke elevating ({s_val:.0f} ADC). Monitoring system state."
+                payload["tier_1_hardware"] = "Standby"
+                payload["tier_2_gateway"] = "Warning Banner"
+                payload["tier_3_cloud"] = "Monitoring"
+                payload["tier_4_customer"] = "Standby"
+                payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
+                payload["tinyml_fire"] = 0
+            else:
+                payload["alarm_status"] = "NORMAL (SAFE)"
+                payload["alarm_notification"] = "[SAFE] System normal. Sensors reading clean air & safe ambient temperature."
+                payload["tier_1_hardware"] = "Safe"
+                payload["tier_2_gateway"] = "Normal Monitoring"
+                payload["tier_3_cloud"] = "Cleared (Safe)"
+                payload["tier_4_customer"] = "Standby"
+                payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
+                payload["tinyml_fire"] = 0
+
+            with self.telemetry_lock:
+                self.latest_telemetry.update(payload)
+                if alarm_changed and not self.latest_telemetry["alarm_override"]:
+                    self.latest_telemetry["buzzer"] = int(sensor_alarm)
+                    self.latest_telemetry["led"] = int(sensor_alarm)
+                    self.latest_telemetry["servo"] = 180 if sensor_alarm else 0
+                self.latest_telemetry["last_seen"] = int(now_ts)
+                cloud_ready = self.latest_telemetry["cloud_connected"]
+
+            tinyml_risk = float(payload.get("tinyml_risk", 0.0))
+            device_status = payload.get(
+                "status", "CANH BAO" if sensor_alarm else "AN TOAN"
+            )
+            rx_tag = "BLE RX ESP32-S3" if self.transport == "ble" else "UART RX ESP32-S3"
+            print(
+                f"[{rx_tag}] Smoke: {payload.get('smoke')} | "
+                f"Flame: {payload.get('flame')} | Temp: {payload.get('temperature')} C | "
+                f"AI Risk: {tinyml_risk:.1f}% | Trang thai: {device_status} | Anomaly: {is_anom}"
+            )
+
+            # Publish to Cloud first if connected, then store in SQLite buffer with exact synced state
+            synced_flag = 0
+            if cloud_ready:
+                try:
+                    if self.use_gateway_api:
+                        gw_dev = "YOLOUNO_FIRE_NODE_01" if self.device_name == "FireAlarm_Gateway" else self.device_name
+                        gw_msg = {gw_dev: [{"ts": int(now_ts * 1000), "values": payload}]}
+                        info = self.mqtt_client.publish(GATEWAY_TELEMETRY_TOPIC, json.dumps(gw_msg), qos=1)
+                    else:
+                        info = self.mqtt_client.publish(TELEMETRY_TOPIC, json.dumps(payload), qos=1)
+                    if info.rc == mqtt.MQTT_ERR_SUCCESS:
+                        synced_flag = 1
+                except Exception as pub_err:
+                    print(f"[CoreIOT Publish Error] {pub_err}")
+                    synced_flag = 0
+
+            self.buffer_repo.insert(payload, synced=synced_flag)
+
+        except Exception as parse_err:
+            print(f"[Gateway Processing Error] {parse_err}")
+
     # --- Main Gateway Loop ---
     def run(self):
         self.running = True
@@ -870,8 +1003,8 @@ class LocalHardwareGateway:
             print(f" -> Transport Mode       : Wireless BLE (Target: {getattr(self.adapter, 'target_name', 'YoloUNO_FireNode')})")
         else:
             print(f" -> Serial Configuration : {getattr(self.adapter, 'port_name', None) or 'Auto-detect'} @ {getattr(self.adapter, 'baudrate', DEFAULT_BAUDRATE)}")
-        print(f" -> CoreIOT Cloud Broker : {BROKER_ADDRESS}:{BROKER_PORT}")
-        print(f" -> Web Local Monitor UI : http://localhost:{WEB_PORT}")
+        print(f" -> CoreIOT Cloud Broker : {self.broker}:{BROKER_PORT}")
+        print(f" -> Web Local Monitor UI : http://localhost:{self.web_monitor.port}")
         print("=" * 65)
 
         # 1. Start Keen Dashboards HTTP Server
@@ -908,95 +1041,7 @@ class LocalHardwareGateway:
                         time.sleep(0.05)
                     continue
 
-                if "[WiFi] Connected! IP Address:" in line:
-                    m_ip = re.search(r'\[WiFi\]\s*Connected!\s*IP\s*Address:\s*([\d\.]+)', line)
-                    if m_ip:
-                        self.esp32_ip = m_ip.group(1).strip()
-                        print(f"[CoreIOT OTA] Discovered ESP32-S3 Wi-Fi IP Address: {self.esp32_ip}")
-
-                payload = parse_uart_payload(line)
-                if payload:
-                    try:
-                        if payload.get("ip") and payload.get("ip") != "none" and self.esp32_ip != payload.get("ip"):
-                            self.esp32_ip = payload.get("ip")
-                            print(f"[CoreIOT OTA] Discovered ESP32-S3 Wi-Fi IP Address from telemetry: {self.esp32_ip}")
-                        # Run Isolation Forest Anomaly Detection
-                        s_val = float(payload.get("smoke", 0.0))
-                        t_val = float(payload.get("temperature", 24.0))
-                        f_val = float(payload.get("flame", 0.0))
-                        is_anom, anom_score = self.detector.update_and_predict(s_val, t_val, f_val)
-                        payload["is_anomaly"] = is_anom
-                        payload["anomaly_score"] = anom_score
-
-                        now_ts = time.time()
-
-                        sensor_alarm, alarm_changed = self.update_sensor_alarm_state(payload)
-                        if sensor_alarm:
-                            payload["alarm_status"] = "CRITICAL FIRE HAZARD"
-                            payload["alarm_notification"] = f"[CRITICAL NOTIFICATION] Fire detected! Smoke: {s_val:.0f} ADC, Temp: {t_val:.1f}C. Auto lockdown active!"
-                            payload["tier_1_hardware"] = "Active: Buzzer ON, LED ON, Servo 180 deg, LCD Red Alert"
-                            payload["tier_2_gateway"] = "Active: SCADA 5050 Alert Banner, SQLite WAL Persisted"
-                            payload["tier_3_cloud"] = "Active: ThingsBoard CRITICAL Alarm created"
-                            payload["tier_4_customer"] = "Active: Broadcasted to Customer A, B, C via Email"
-                            payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
-                            payload["tinyml_fire"] = 1
-                            self.dispatch_customer_notifications(payload, force=alarm_changed)
-                        elif s_val >= 800.0:
-                            payload["alarm_status"] = "WARNING: HIGH SMOKE"
-                            payload["alarm_notification"] = f"[WARNING NOTIFICATION] Smoke elevating ({s_val:.0f} ADC). Monitoring system state."
-                            payload["tier_1_hardware"] = "Standby"
-                            payload["tier_2_gateway"] = "Warning Banner"
-                            payload["tier_3_cloud"] = "Monitoring"
-                            payload["tier_4_customer"] = "Standby"
-                            payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
-                            payload["tinyml_fire"] = 0
-                        else:
-                            payload["alarm_status"] = "NORMAL (SAFE)"
-                            payload["alarm_notification"] = "[SAFE] System normal. Sensors reading clean air & safe ambient temperature."
-                            payload["tier_1_hardware"] = "Safe"
-                            payload["tier_2_gateway"] = "Normal Monitoring"
-                            payload["tier_3_cloud"] = "Cleared (Safe)"
-                            payload["tier_4_customer"] = "Standby"
-                            payload["customer_recipients"] = "customera@gmail.com, customerb@gmail.com, customerc@gmail.com"
-                            payload["tinyml_fire"] = 0
-
-                        with self.telemetry_lock:
-                            self.latest_telemetry.update(payload)
-                            if alarm_changed and not self.latest_telemetry["alarm_override"]:
-                                self.latest_telemetry["buzzer"] = int(sensor_alarm)
-                                self.latest_telemetry["led"] = int(sensor_alarm)
-                                self.latest_telemetry["servo"] = 180 if sensor_alarm else 0
-                            self.latest_telemetry["last_seen"] = int(now_ts)
-                            cloud_ready = self.latest_telemetry["cloud_connected"]
-
-                        tinyml_risk = float(payload.get("tinyml_risk", 0.0))
-                        device_status = payload.get(
-                            "status", "CANH BAO" if sensor_alarm else "AN TOAN"
-                        )
-                        rx_tag = "BLE RX ESP32-S3" if self.transport == "ble" else "UART RX ESP32-S3"
-                        print(
-                            f"[{rx_tag}] Smoke: {payload.get('smoke')} | "
-                            f"Flame: {payload.get('flame')} | Temp: {payload.get('temperature')} C | "
-                            f"AI Risk: {tinyml_risk:.1f}% | Trang thai: {device_status} | Anomaly: {is_anom}"
-                        )
-
-                        # Store in SQLite buffer
-                        self.buffer_repo.insert(payload)
-
-                        # Publish to Cloud if connected
-                        if cloud_ready:
-                            if self.use_gateway_api:
-                                gw_dev = "YOLOUNO_FIRE_NODE_01" if self.device_name == "FireAlarm_Gateway" else self.device_name
-                                gw_msg = {gw_dev: [{"ts": int(now_ts * 1000), "values": payload}]}
-                                self.mqtt_client.publish(GATEWAY_TELEMETRY_TOPIC, json.dumps(gw_msg), qos=1)
-                            else:
-                                self.mqtt_client.publish(TELEMETRY_TOPIC, json.dumps(payload), qos=1)
-
-                    except Exception as parse_err:
-                        print(f"[Gateway Processing Error] {parse_err}")
-                else:
-                    raw_tag = "BLE Raw Log" if self.transport == "ble" else "UART Raw Log"
-                    print(f"[{raw_tag}] {line}")
+                self._process_line(line)
 
             except KeyboardInterrupt:
                 print("\n[Gateway] Shutting down Local Hardware Gateway...")

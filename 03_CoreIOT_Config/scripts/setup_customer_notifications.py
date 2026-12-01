@@ -56,7 +56,7 @@ CUSTOMERS_CONFIG = [
 
 
 class ThingsBoardNotificationManager:
-    def __init__(self, host: str = "127.0.0.1", port: int = 9090, username: str = "tenant@thingsboard.org", password: str = "tenant_password"):
+    def __init__(self, host: str = "127.0.0.1", port: int = 9090, username: str = "tenant@thingsboard.org", password: str = "tenant"):
         self.host = host
         self.port = port
         self.base_url = f"http://{host}:{port}"
@@ -223,7 +223,7 @@ def dispatch_simulated_email_broadcast(smoke: float = 2150.0, temp: float = 38.5
         f"  - Flame Optical Sensor  : {'FLAME DETECTED' if flame == 1 else 'None'}\n"
         f"  - Edge AI / TinyML Risk : {risk:.1f}%\n"
         "Integrated 4-Tier Automated Actions:\n"
-        "  [Tier 1 - ESP32 Hardware]  : Buzzer GPIO 6 ON, Warning LED GPIO 17 ON, Servo Door GPIO 5 Open 180 deg, TFT LCD Red Alert.\n"
+        "  [Tier 1 - ESP32 Hardware]  : Buzzer GPIO 6 ON, Warning LED GPIO 17 ON, Servo Door GPIO 5 Closed 180 deg, TFT LCD Red Alert.\n"
         "  [Tier 2 - Local Gateway]   : Web SCADA Port 5050 Alert Banner, SQLite WAL Persisted.\n"
         "  [Tier 3 - ThingsBoard Cloud]: CRITICAL FIRE_ALARM Created, Auto-cleared on Safe.\n"
         "  [Tier 4 - Customer Dispatch]: Emergency Email Dispatched to Customers A, B, C.\n"
@@ -243,7 +243,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="ThingsBoard host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=9090, help="ThingsBoard HTTP port (default: 9090)")
     parser.add_argument("--username", default="tenant@thingsboard.org", help="Tenant admin username")
-    parser.add_argument("--password", default="tenant_password", help="Tenant admin password")
+    parser.add_argument("--password", default="tenant", help="Tenant admin password")
     parser.add_argument("--test-email", action="store_true", help="Simulate direct email dispatch to Customers A, B, C")
     args = parser.parse_args()
 

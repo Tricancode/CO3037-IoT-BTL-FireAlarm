@@ -44,8 +44,8 @@ constexpr uint8_t DHT_TYPE = DHT11;
 constexpr int MQ2_ALARM_THRESHOLD = 1800;
 constexpr int MQ2_CLEAR_THRESHOLD =
     1650; // Hysteresis prevents rapid state changes.
-constexpr float TEMP_ALARM_THRESHOLD_C = 35.0f;
-constexpr float TEMP_CLEAR_THRESHOLD_C = 34.0f;
+constexpr float TEMP_ALARM_THRESHOLD_C = 34.0f;
+constexpr float TEMP_CLEAR_THRESHOLD_C = 33.0f;
 constexpr uint32_t SENSOR_SAMPLE_INTERVAL_MS = 100;
 constexpr uint32_t SERIAL_REPORT_INTERVAL_MS = 500;
 constexpr uint32_t DHT_SAMPLE_INTERVAL_MS = 2000;
@@ -350,7 +350,7 @@ void initWiFiAndOTA() {
 
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
     static unsigned int lastPercent = 0;
-    unsigned int percent = (progress / (total / 100));
+    unsigned int percent = (total > 0) ? (progress * 100U / total) : 0U;
     if (percent != lastPercent) {
       lastPercent = percent;
       Serial.printf("[OTA] Progress: %u%%\r", percent);

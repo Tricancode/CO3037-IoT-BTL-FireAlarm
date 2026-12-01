@@ -15,15 +15,24 @@ from typing import Any
 LEGACY_CHAT_KEYWORD = "".join(["tele", "gram"])
 
 
-def evaluate_telemetry(temperature: float, smoke: float, tinyml_fire: Any) -> str:
+def evaluate_telemetry(
+    temperature: float,
+    smoke: float,
+    tinyml_fire: Any,
+    tinyml_risk: float = 0.0,
+) -> str:
     """
     Python parity implementation matching CoreIOT Rule Chain Node 2 (Evaluate Fire Risk):
     - tinyml_fire supports bool, int (1), or string ('1', 'true')
-    - temperature > 50.0 OR smoke > 400 OR is_tinyml -> CRITICAL_ALARM
+    - tinyml_risk >= 70.0 triggers CRITICAL_ALARM
+    - temperature >= 34.0 OR smoke >= 1800 OR is_tinyml -> CRITICAL_ALARM
     - Otherwise -> NORMAL
     """
-    is_tinyml = tinyml_fire in (True, 1, "1", "true")
-    if temperature > 50.0 or smoke > 400 or is_tinyml:
+    is_tinyml = (
+        tinyml_fire in (True, 1, "1", "true")
+        or (tinyml_risk is not None and float(tinyml_risk) >= 70.0)
+    )
+    if temperature >= 34.0 or smoke >= 1800 or is_tinyml:
         return "CRITICAL_ALARM"
     return "NORMAL"
 
@@ -66,23 +75,32 @@ class TestRuleChainAlert(unittest.TestCase):
         js_script = eval_node.get("configuration", {}).get("jsScript", "")
         self.assertIn("=== '1'", js_script)
         self.assertIn("=== 'true'", js_script)
+        self.assertIn("34.0", js_script)
+        self.assertIn("1800", js_script)
+        self.assertIn("70.0", js_script)
 
     def test_alarm_evaluation_normal_and_boundaries(self):
         """Test normal environment parameters and exact boundary values do not trigger alarm."""
-        self.assertEqual(evaluate_telemetry(28.5, 120, False), "NORMAL")
-        self.assertEqual(evaluate_telemetry(50.0, 400, 0), "NORMAL")
-        self.assertEqual(evaluate_telemetry(50.0, 400, "0"), "NORMAL")
-        self.assertEqual(evaluate_telemetry(50.0, 400, "false"), "NORMAL")
+        self.assertEqual(evaluate_telemetry(28.5, 120, False, 10.0), "NORMAL")
+        self.assertEqual(evaluate_telemetry(33.9, 1799, 0, 69.9), "NORMAL")
+        self.assertEqual(evaluate_telemetry(33.9, 1799, "0", 0.0), "NORMAL")
+        self.assertEqual(evaluate_telemetry(33.9, 1799, "false", 0.0), "NORMAL")
 
     def test_alarm_evaluation_temperature_threshold(self):
         """Test high temperature triggers critical alarm."""
-        self.assertEqual(evaluate_telemetry(50.1, 120, False), "CRITICAL_ALARM")
+        self.assertEqual(evaluate_telemetry(34.0, 120, False), "CRITICAL_ALARM")
         self.assertEqual(evaluate_telemetry(55.0, 120, False), "CRITICAL_ALARM")
 
     def test_alarm_evaluation_smoke_threshold(self):
-        """Test high smoke level triggers critical alarm."""
-        self.assertEqual(evaluate_telemetry(28.5, 401, False), "CRITICAL_ALARM")
-        self.assertEqual(evaluate_telemetry(28.5, 450, False), "CRITICAL_ALARM")
+        """Test high smoke level triggers critical alarm and clean-air < 1800 stays normal."""
+        self.assertEqual(evaluate_telemetry(28.5, 450, False), "NORMAL")
+        self.assertEqual(evaluate_telemetry(28.5, 1800, False), "CRITICAL_ALARM")
+        self.assertEqual(evaluate_telemetry(28.5, 2200, False), "CRITICAL_ALARM")
+
+    def test_alarm_evaluation_tinyml_risk_boundary(self):
+        """Test TinyML risk boundary 69.9 vs 70.0."""
+        self.assertEqual(evaluate_telemetry(28.0, 180, False, 69.9), "NORMAL")
+        self.assertEqual(evaluate_telemetry(28.0, 180, False, 70.0), "CRITICAL_ALARM")
 
     def test_alarm_evaluation_tinyml_type_coercion(self):
         """Test TinyML detection flag triggers alarm across bool, int, and string formats."""
