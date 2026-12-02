@@ -49,7 +49,7 @@ CO3054-IoT-BTL-FireAlarm/
 │   └── platformio.ini         # Cấu hình biên dịch PlatformIO cho ESP32-S3
 ├── 02_Local_Gateway/          # Mã nguồn IoT Gateway chạy trên PC
 │   ├── hardware_gateway/      # LocalGateway.py (Đồng bộ ThingsBoard Gateway API & SQLite WAL)
-│   ├── ui/                    # Máy chủ Flask SCADA Web :5050, isolation_detector.py
+│   ├── ui/                    # Máy chủ SCADA Web :5050 (http.server & socketserver), isolation_detector.py
 │   ├── dashboard/             # Script tự động tạo 9 Widgets, upload OTA & docker-compose.yml
 │   └── gateway_hardware_buffer.db # CSDL đệm ngoại tuyến SQLite WAL (Store-and-Forward)
 ├── 03_CoreIOT_Config/         # Cấu hình ThingsBoard Cloud CE
@@ -78,7 +78,7 @@ CO3054-IoT-BTL-FireAlarm/
   * 01 Cảm biến nhiệt độ & độ ẩm **DHT11**.
 * **Cơ cấu chấp hành & Cảnh báo:**
   * 01 Còi báo động **Buzzer 5V** (cảnh báo âm thanh tại chỗ).
-  * 01 Động cơ **Servo SG90** (mở/đóng cửa thoát hiểm $0^\circ - 180^\circ$).
+  * 01 Động cơ **Servo MG996R** (mở/đóng cửa thoát hiểm $0^\circ - 180^\circ$).
   * 01 **Đèn LED đỏ / Strobe Beacon** cảnh báo thị giác tại hiện trường (GPIO 17).
 * **Máy trạm Gateway:** PC/Laptop chạy Windows 10/11 hoặc Linux kết nối cổng USB với YoloUNO.
 

@@ -456,5 +456,58 @@ class TestOTAFailureHandling(unittest.TestCase):
         self.assertEqual(self.gw.current_fw_version, "v1.0.0")
 
 
+class TestBenchmarkMetricsSuite(unittest.TestCase):
+    """Verify Chapter 4 benchmark_metrics.py routines run cleanly and export CSV stats."""
+
+    def test_ai_store_forward_ble_ota_benchmarks(self):
+        test_dir = Path(__file__).resolve().parent
+        if str(test_dir) not in sys.path:
+            sys.path.insert(0, str(test_dir))
+        import benchmark_metrics as bm
+
+        stats = bm.calculate_stats([10.0, 20.0, 30.0])
+        self.assertEqual(stats["min"], 10.0)
+        self.assertEqual(stats["avg"], 20.0)
+        self.assertEqual(stats["max"], 30.0)
+
+        ai = bm.AiInferenceBenchmark()
+        cpp_lat, is_native = ai.run_cpp_tinyml_benchmark(iterations=100)
+        self.assertEqual(len(cpp_lat), 100)
+        self.assertTrue(is_native)
+        py_lat = ai.run_python_isolation_detector(iterations=30)
+        self.assertEqual(len(py_lat), 30)
+
+        saf = bm.StoreAndForwardBenchmark()
+        saf_lat, integrity = saf.execute_benchmark(iterations=2, batch_size=50)
+        self.assertEqual(len(saf_lat), 2)
+        self.assertEqual(integrity, 100.0)
+
+        ble = bm.BleBenchmark(mock=True)
+        ble_res = ble.run_benchmark(distance="5m", duration=2.0)
+        self.assertEqual(ble_res["mode"], "mock")
+        self.assertGreaterEqual(ble_res["packet_loss_percent"], 0.0)
+
+        ota = bm.OtaBenchmark(mock=True)
+        ota_res = ota.run_benchmark(iterations=2)
+        self.assertEqual(ota_res["mode"], "mock")
+        self.assertGreater(ota_res["ota_duration_ms"]["avg"], 0.0)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = Path(tmp_dir) / "bench_test.csv"
+            bm.export_metrics_to_csv(csv_path, [{
+                "Category": "AI Inference",
+                "Metric": "C++ TinyML",
+                "Iterations": 100,
+                "Min": 0.1,
+                "Avg": 0.2,
+                "Max": 0.3,
+                "StdDev": 0.05,
+                "Unit": "us",
+                "Integrity_Loss_Percent": 0.0,
+                "Notes": "Test",
+            }])
+            self.assertTrue(csv_path.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

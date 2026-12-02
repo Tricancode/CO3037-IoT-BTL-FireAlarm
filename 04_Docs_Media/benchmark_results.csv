@@ -1,0 +1,6 @@
+Category,Metric,Iterations,Min,Avg,Max,StdDev,Unit,Integrity_Loss_Percent,Notes
+AI Inference,C++ TinyML Inference Latency,1000,0.05,0.0919,0.2,0.0188,us,0.0,Native G++ tinyml_fire_model.h
+AI Inference,Gateway IsolationDetector Latency,200,5.5893,6.7548,45.6268,2.8613,ms,0.0,IsolationForest update_and_predict
+Store-and-Forward WAL,Batch Write & Sync (200 records),5,402.531,420.6875,441.5869,16.9184,ms,0.0,Integrity rate: 100.0%
+BLE Metrics,Inter-Packet Latency (1m),20,245.9778,250.3673,254.5873,2.9609,ms,0.0,YoloUNO_FireNode at 1m (mock mode)
+OTA Update,ArduinoOTA Flash Duration,5,14080.59,14243.024,14329.95,106.7518,ms,0.0,Target 192.168.1.100 (mock mode)
