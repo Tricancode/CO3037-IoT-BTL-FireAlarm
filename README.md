@@ -1,4 +1,4 @@
-# Hệ Thống Báo Cháy & Điều Khiển Thoát Hiểm Thông Minh (CO3054)
+# Hệ Thống Báo Cháy & Điều Khiển Thoát Hiểm Thông Minh (CO3037)
 
 ![Hardware](https://img.shields.io/badge/Hardware-ESP32--S3%20YoloUNO-blue?style=flat-square&logo=espressif)
 ![Dual-AI](https://img.shields.io/badge/Dual--AI-TinyML%20%2B%20Isolation%20Forest-orange?style=flat-square&logo=scikitlearn)
